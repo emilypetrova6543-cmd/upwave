@@ -1,0 +1,112 @@
+{
+  "nav": {
+    "signIn": "Sign In",
+    "getStarted": "Get Started"
+  },
+  "hero": {
+    "tag": "Brand Outcomes",
+    "title": "The Brand Outcomes Measurement Platform",
+    "desc": "Upwave is the only company entirely focused on measuring and optimizing the Brand Outcomes driven by advertising. Brand campaign measurement is our only line of business (not a side hustle), and we have measured over one trillion ad impressions for 1,000+ advertisers.",
+    "desc2": "With Upwave, advertisers can bring science to top-of-funnel. Measure Brand Lift, validate Brand Reach, and surface Brand Optimization opportunities in one, dynamic platform—maximizing the effectiveness of brand spend.",
+    "cta": "Get Started"
+  },
+  "pillars": {
+    "title": "Upwave | Bring Science to Top-of-Funnel",
+    "p1": "Unified Cross-Media Measurement",
+    "p2": "Powered by AI and Machine Learning",
+    "p3": "Fully Future-Proof and Privacy Safe",
+    "p4": "Speed to Insights and Granular Reads"
+  },
+  "trio": {
+    "lift": "Brand Lift",
+    "reach": "Brand Reach",
+    "optimization": "Brand Optimization"
+  },
+  "ctaBanner": {
+    "title": "The Brand Outcomes Measurement Platform",
+    "cta": "Request Demo"
+  },
+  "footer": {
+    "address1": "1160 Battery Street East, Suite 100",
+    "address2": "San Francisco, CA 94111",
+    "platform": "PLATFORM",
+    "insights": "INSIGHTS",
+    "company": "COMPANY",
+    "platform1": "Allocate with Brand Optimization",
+    "platform2": "Validate with Brand Reach",
+    "platform3": "Measure with Brand Lift",
+    "insights1": "Digital Network",
+    "insights2": "White Papers",
+    "insights3": "Knowledge Base",
+    "insights4": "Events",
+    "insights5": "Guides",
+    "company1": "About",
+    "company2": "Blog",
+    "company3": "Careers",
+    "company4": "Press",
+    "privacy": "Privacy Policy",
+    "doNotSell": "Do Not Sell My Information",
+    "terms": "Terms & Conditions",
+    "publisher": "Publisher Policy",
+    "transparency": "Transparency In Coverage",
+    "rights": "© 2026 Upwave. All Rights Reserved."
+  },
+  "auth": {
+    "signIn": "Sign In",
+    "signUp": "Sign Up",
+    "email": "Email",
+    "password": "Password",
+    "confirmPassword": "Confirm Password",
+    "fullName": "Full Name",
+    "username": "Username",
+    "phone": "Phone Number",
+    "invitationCode": "Invitation Code",
+    "transactionPassword": "Transaction Password",
+    "termsAgree": "I agree to the Terms and Conditions",
+    "hasAccount": "Already have an account?",
+    "noAccount": "Don't have an account?",
+    "back": "Back",
+    "signingIn": "Signing in...",
+    "signingUp": "Signing up...",
+    "invalidCredentials": "Invalid credentials",
+    "welcomeBack": "Welcome back!"
+  },
+  "sidebar": {
+    "menu": "Menu",
+    "dashboard": "Dashboard",
+    "starting": "Starting",
+    "records": "Records",
+    "wallet": "Wallet",
+    "notifications": "Notifications",
+    "profile": "Profile",
+    "home": "Home",
+    "logout": "Logout"
+  },
+  "dashboard": {
+    "welcomeBack": "Welcome back, {{name}}",
+    "whatsHappening": "Here's what's happening today",
+    "announcements": "Announcements",
+    "services": "Service",
+    "activities": "Activities",
+    "certificate": "Certificate",
+    "about": "About",
+    "termsShort": "T&C",
+    "faq": "FAQ",
+    "upgrade": "Upgrade",
+    "upgradeTo": "Upgrade to {{level}}",
+    "enoughFunds": "You have enough funds to upgrade!",
+    "almostThere": "Almost there! Only ${{amount}} more to reach {{level}}",
+    "halfwayThere": "Halfway there! ${{amount}} more to go",
+    "moreNeeded": "${{amount}} more needed to upgrade to {{level}}",
+    "whyUs": "Why Us",
+    "threeReasons": "Three reasons to choose us",
+    "fullFunnel": "Full Funnel",
+    "advancedTech": "Advanced Tech",
+    "extendedTeam": "Extended Team",
+    "findUs": "Find Us",
+    "findUsDesc": "Visit our location or get in touch with our team.",
+    "tapMap": "Tap to open map",
+    "next": "Next",
+    "gotIt": "Got it"
+  }
+}

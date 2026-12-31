@@ -1,0 +1,1 @@
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS today_earnings numeric NOT NULL DEFAULT 0;
