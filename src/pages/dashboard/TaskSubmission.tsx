@@ -19,7 +19,7 @@ import { fetchUserTaskAssignment, upsertTaskAssignment, type TaskAssignmentRecor
 import { getTaskResetBlocked, getTaskResetGateKey, primeTaskResetBlocked, setTaskResetBlocked } from '@/lib/taskResetGateStore';
 import { getAvailableTaskGroups, getTaskGroupProducts, parseTaskGroup, pickRandomTaskGroup, type TaskWarehouseDays } from '@/lib/taskGroups';
 import { generateWarehouseForLevelWithEdits } from '@/pages/admin/ProductWarehouse';
-import { getUnclaimedAssignedEvents } from '@/lib/eventSettingsStore';
+import { checkSpinSubmissionGate, getUnclaimedAssignedEvents } from '@/lib/eventSettingsStore';
 import { notifyTaskSubmittedForEvents } from '@/lib/eventRewardEvents';
 
 // Required balance per membership level for auto-reset
@@ -145,6 +145,8 @@ export default function TaskSubmission() {
   const [dbAssignment, setDbAssignment] = useState<TaskAssignmentRecord | null>(null);
   const [assignmentLoaded, setAssignmentLoaded] = useState(false);
   const [resetBlocked, setResetBlocked] = useState<boolean | null>(null);
+  const [spinGateStatus, setSpinGateStatus] = useState<'checking' | 'clear' | 'blocked' | 'error'>('checking');
+  const [spinGatePosition, setSpinGatePosition] = useState<number | null>(null);
 
   // Force re-render when submissions change
   const [storageVersion, setStorageVersion] = useState(0);
@@ -189,6 +191,48 @@ export default function TaskSubmission() {
     setCloudProfile(profile);
     return profile;
   }, [user]);
+
+  const refreshSpinGate = useCallback(async () => {
+    if (!user) return { blocked: false, failed: false, submissionPosition: null as number | null };
+    setSpinGateStatus('checking');
+    try {
+      const gate = await checkSpinSubmissionGate(user.id);
+      setSpinGatePosition(gate.assignment?.submissionPosition ?? null);
+      setSpinGateStatus(gate.blocked ? 'blocked' : 'clear');
+      if (gate.blocked) window.dispatchEvent(new CustomEvent('dm-spin-gate-open'));
+      return { blocked: gate.blocked, failed: false, submissionPosition: gate.submissionPosition };
+    } catch (error) {
+      console.error('Failed to validate the Spin & Win submission gate:', error);
+      setSpinGatePosition(null);
+      setSpinGateStatus('error');
+      return { blocked: true, failed: true, submissionPosition: null };
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) void refreshSpinGate();
+  }, [user, refreshSpinGate]);
+
+  useEffect(() => {
+    if (!user) return;
+    const handleSpinClaimed = (event: Event) => {
+      const detail = (event as CustomEvent<{ eventType?: string }>).detail;
+      if (detail?.eventType !== 'spin') return;
+      void Promise.all([
+        refreshSpinGate(),
+        fetchProfile(user.id, true).then(profile => {
+          if (profile) setCloudProfile(profile);
+        }),
+      ]);
+    };
+    const handleSubmission = () => { void refreshSpinGate(); };
+    window.addEventListener('dm-event-claimed', handleSpinClaimed);
+    window.addEventListener('dm-task-submitted-for-events', handleSubmission);
+    return () => {
+      window.removeEventListener('dm-event-claimed', handleSpinClaimed);
+      window.removeEventListener('dm-task-submitted-for-events', handleSubmission);
+    };
+  }, [user, refreshSpinGate]);
 
   const loadAssignment = useCallback(async () => {
     if (!user) return;
@@ -352,6 +396,9 @@ export default function TaskSubmission() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles', filter: `user_id=eq.${user.id}` }, () => {
         loadCloudProfile();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'spin_assignments', filter: `user_id=eq.${user.id}` }, () => {
+        void refreshSpinGate();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'task_assignments', filter: `user_id=eq.${user.id}` }, (payload: any) => {
         // If deleted, clear assignment immediately
         if (payload.eventType === 'DELETE') {
@@ -381,7 +428,7 @@ export default function TaskSubmission() {
       })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [user?.id, loadCloudProfile, loadAssignment, syncSubmissionState]);
+  }, [user?.id, loadCloudProfile, loadAssignment, refreshSpinGate, syncSubmissionState]);
 
   // Keep currentProductIndex in sync with DB submission count
   useEffect(() => {
@@ -595,6 +642,16 @@ export default function TaskSubmission() {
     setCloudProfile(freshProfile);
     const latestProfile = freshProfile;
 
+    const spinGate = await refreshSpinGate();
+    if (spinGate.failed) {
+      toast.error('Unable to verify your Spin & Win requirement. Submission is locked until the check succeeds.', { duration: 7000 });
+      return;
+    }
+    if (spinGate.blocked) {
+      toast.error(`Claim your assigned Spin & Win reward before continuing with product #${spinGate.submissionPosition}.`, { duration: 7000 });
+      return;
+    }
+
     setStorageVersion(v => v + 1);
 
     const liveMembership = (latestProfile?.membership ?? user.membership) as MembershipLevel;
@@ -738,7 +795,7 @@ export default function TaskSubmission() {
     try {
       const unclaimedEvents = await getUnclaimedAssignedEvents(user.id);
       const triggerPosition = localProductIndex + 1; // 1-based
-      const gating = unclaimedEvents.find(ev => ev.position === triggerPosition);
+      const gating = unclaimedEvents.find(ev => ev.type === 'checkin' && ev.position === triggerPosition);
       if (gating) {
         const gateProduct = localPremiumDueNow;
         const gateCost = gateProduct ? localPremium.amount : (localProduct?.price ?? 0);
@@ -977,6 +1034,27 @@ export default function TaskSubmission() {
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
+      const spinGate = await refreshSpinGate();
+      if (spinGate.failed) {
+        toast.error('Unable to verify your Spin & Win requirement. This task cannot be submitted yet.', { duration: 7000 });
+        return;
+      }
+      if (spinGate.blocked) {
+        toast.error(`Spin and claim the assigned reward before submitting product #${spinGate.submissionPosition}.`, { duration: 7000 });
+        return;
+      }
+
+      const freshProfile = await fetchProfile(user.id, true);
+      if (!freshProfile) {
+        toast.error('Unable to verify your balance. This task cannot be submitted yet.', { duration: 7000 });
+        return;
+      }
+      setCloudProfile(freshProfile);
+      if (freshProfile.balance < 0) {
+        toast.error(`Your balance is -$${Math.abs(freshProfile.balance).toFixed(2)}. Top up your balance before submitting this task.`, { duration: 8000 });
+        return;
+      }
+
       skipPendingRecoveryUntilRef.current = Date.now() + 4000;
 
       if (isSubmittingPending && pendingProduct) {
@@ -1024,6 +1102,8 @@ export default function TaskSubmission() {
 
   // Carousel for display
   const scrollProducts = [...carouselProducts, ...carouselProducts];
+  const taskSubmitDisabled = isSubmitting || spinGateStatus !== 'clear' || balance < 0;
+  const openSpinGate = () => window.dispatchEvent(new CustomEvent('dm-spin-gate-open'));
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -1106,13 +1186,31 @@ export default function TaskSubmission() {
       </div>
 
       {/* START Button */}
+      {spinGateStatus === 'blocked' && (
+        <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-center">
+          <p className="text-sm font-semibold">Complete your assigned Spin &amp; Win and click “Claim Reward” before continuing with product #{spinGatePosition ?? (currentProductIndex + 1)}.</p>
+          <Button type="button" onClick={openSpinGate} className="font-bold">Open Spin &amp; Win</Button>
+        </div>
+      )}
+      {spinGateStatus === 'error' && (
+        <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-center">
+          <p className="text-sm font-semibold">We couldn’t verify your Spin &amp; Win assignment. Task submission remains locked.</p>
+          <Button type="button" variant="outline" onClick={() => { void refreshSpinGate(); }}>Retry Check</Button>
+        </div>
+      )}
+      {balance < 0 && (
+        <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-center">
+          <p className="text-sm font-semibold">Your balance is short by ${Math.abs(balance).toFixed(2)}. Top up before continuing this task.</p>
+          <Button type="button" variant="outline" onClick={() => navigate('/dashboard/wallet')}>Go to Wallet</Button>
+        </div>
+      )}
       <div className="flex justify-center">
         <Button
           onClick={handleStart}
-          disabled={isStarting || (hasAssignment && submitted >= limit)}
+          disabled={isStarting || spinGateStatus !== 'clear' || balance < 0 || (hasAssignment && submitted >= limit)}
           className="rounded-xl py-3 px-8 text-sm font-bold font-display gap-2"
         >
-          {isStarting ? 'Loading...' : `START ${submitted}/${limit}`}
+          {isStarting ? 'Loading...' : spinGateStatus === 'checking' ? 'CHECKING SPIN...' : spinGateStatus === 'blocked' ? 'CLAIM SPIN & WIN FIRST' : balance < 0 ? 'TOP UP TO CONTINUE' : `START ${submitted}/${limit}`}
         </Button>
       </div>
 
@@ -1131,6 +1229,24 @@ export default function TaskSubmission() {
       <Dialog open={showProduct} onOpenChange={handleDialogClose}>
         <DialogContent className="w-[calc(100vw-1rem)] max-w-2xl max-h-[95vh] p-0 overflow-y-auto bg-background border rounded-2xl shadow-xl" aria-describedby={undefined}>
           <DialogTitle className="sr-only">Product Submission</DialogTitle>
+          {spinGateStatus === 'blocked' && (
+            <div role="alert" className="mx-5 mt-5 flex flex-col items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-center">
+              <p className="text-sm font-semibold">Spin &amp; Win must be completed and its reward claimed before submitting this product.</p>
+              <Button type="button" onClick={openSpinGate} className="font-bold">Open Spin &amp; Win</Button>
+            </div>
+          )}
+          {spinGateStatus === 'error' && (
+            <div role="alert" className="mx-5 mt-5 flex flex-col items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-center">
+              <p className="text-sm font-semibold">We couldn’t verify your Spin &amp; Win assignment. Submission remains locked.</p>
+              <Button type="button" variant="outline" onClick={() => { void refreshSpinGate(); }}>Retry Check</Button>
+            </div>
+          )}
+          {balance < 0 && (
+            <div role="alert" className="mx-5 mt-5 flex flex-col items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-center">
+              <p className="text-sm font-semibold">Your balance is -${Math.abs(balance).toFixed(2)}. Top up before submitting this product.</p>
+              <Button type="button" variant="outline" onClick={() => navigate('/dashboard/wallet')}>Go to Wallet</Button>
+            </div>
+          )}
           {(currentProduct || isSubmittingPending) && (
             <div className="text-center">
               {isSubmittingPending && (
@@ -1214,8 +1330,8 @@ export default function TaskSubmission() {
 
                   {/* Single submit for both */}
                   <div className="px-5 pb-5 pt-1">
-                    <Button onClick={handleSubmitProduct} disabled={isSubmitting} className="w-full font-bold font-display text-sm py-3">
-                      {isSubmitting ? 'Submitting...' : 'Submit'}
+                    <Button onClick={handleSubmitProduct} disabled={taskSubmitDisabled} className="w-full font-bold font-display text-sm py-3">
+                      {isSubmitting ? 'Submitting...' : spinGateStatus === 'blocked' ? 'Claim Spin & Win First' : balance < 0 ? 'Top Up to Continue' : 'Submit'}
                     </Button>
                   </div>
                 </>
@@ -1249,8 +1365,8 @@ export default function TaskSubmission() {
                     <Textarea value={userReview} onChange={e => setUserReview(e.target.value)} placeholder="Review (optional): Share your thoughts..." className="min-h-[60px] resize-none rounded-xl border-2 bg-background px-4 py-3 text-base" />
                   </div>
                   <div className="px-5 pt-5 pb-6">
-                    <Button onClick={handleSubmitProduct} disabled={isSubmitting} className="h-[4.5rem] w-full rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 font-display text-lg font-bold text-white hover:from-blue-700 hover:to-blue-600">
-                      {isSubmitting ? 'Submitting...' : 'Submit Task'}
+                    <Button onClick={handleSubmitProduct} disabled={taskSubmitDisabled} className="h-[4.5rem] w-full rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 font-display text-lg font-bold text-white hover:from-blue-700 hover:to-blue-600">
+                      {isSubmitting ? 'Submitting...' : spinGateStatus === 'blocked' ? 'Claim Spin & Win First' : balance < 0 ? 'Top Up to Continue' : 'Submit Task'}
                     </Button>
                   </div>
                 </>

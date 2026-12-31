@@ -80,13 +80,29 @@ export interface SpinAssignment {
   submissionPosition: number | null;
   targetPosition: number | null;
   customRewardAmount: number | null;
+  spunAt: string | null;
+  spunTargetPosition: number | null;
+  spunRewardAmount: number | null;
+  spunSegmentLabel: string | null;
 }
 
-export interface ConsumedSpinResult {
+export interface SpinOutcome {
   targetPosition: number;
   rewardAmount: number;
   segmentLabel: string;
   won: boolean;
+}
+
+export interface SpinClaimResult extends SpinOutcome {
+  balance: number;
+  onHoldBalance: number;
+  shortfall: number;
+}
+
+export interface SpinSubmissionGate {
+  assignment: SpinAssignment | null;
+  submissionPosition: number;
+  blocked: boolean;
 }
 
 export interface UnclaimedAssignedEvent {
@@ -120,63 +136,116 @@ export async function getUnclaimedAssignedEvents(userId: string): Promise<Unclai
     results.push({ type, position: a.event_position ?? null });
   }
 
-  const spinConfig = await getSpinConfig();
-  if (spinConfig.enabled) {
-    const { data: spinAssignment, error: spinError } = await supabase
-      .from('spin_assignments')
-      .select('submission_position')
-      .eq('user_id', userId)
-      .eq('consumed', false)
-      .maybeSingle();
-    if (spinError) {
-      console.error('Failed to load active Spin & Win assignment:', spinError);
-    } else if (spinAssignment?.submission_position != null) {
-      results.push({ type: 'spin', position: spinAssignment.submission_position });
+  try {
+    const spinAssignment = await getActiveSpinAssignment(userId);
+    if (spinAssignment?.submissionPosition != null) {
+      results.push({ type: 'spin', position: spinAssignment.submissionPosition });
     }
+  } catch (error) {
+    console.error('Failed to load active Spin & Win assignment:', error);
   }
 
   return results;
 }
 
-export async function getSpinAssignment(userId: string): Promise<SpinAssignment | null> {
+export async function getActiveSpinAssignment(userId: string): Promise<SpinAssignment | null> {
   const { data, error } = await supabase
     .from('spin_assignments')
-    .select('submission_position, target_position, custom_reward_amount')
+    .select('submission_position, target_position, custom_reward_amount, spun_at, spun_target_position, spun_reward_amount, spun_segment_label')
     .eq('user_id', userId)
     .eq('consumed', false)
     .maybeSingle();
 
-  if (error) {
-    console.error('Failed to load active Spin & Win assignment:', error);
-    return null;
-  }
+  if (error) throw error;
   if (!data) return null;
 
   return {
     submissionPosition: data.submission_position,
     targetPosition: data.target_position,
     customRewardAmount: data.custom_reward_amount === null ? null : Number(data.custom_reward_amount),
+    spunAt: data.spun_at,
+    spunTargetPosition: data.spun_target_position,
+    spunRewardAmount: data.spun_reward_amount === null ? null : Number(data.spun_reward_amount),
+    spunSegmentLabel: data.spun_segment_label,
   };
 }
 
-export async function consumeSpinAssignment(): Promise<ConsumedSpinResult | null> {
-  const { data, error } = await supabase.rpc('consume_spin_assignment');
-  if (error) {
-    console.error('Failed to consume Spin & Win assignment:', error);
+export async function getSpinAssignment(userId: string): Promise<SpinAssignment | null> {
+  try {
+    return await getActiveSpinAssignment(userId);
+  } catch (error) {
+    console.error('Failed to load active Spin & Win assignment:', error);
     return null;
   }
+}
 
-  const result = data?.[0];
-  if (!result) {
-    console.error('Spin & Win consume RPC returned no result');
-    return null;
-  }
+export async function checkSpinSubmissionGate(userId: string): Promise<SpinSubmissionGate> {
+  const [assignment, submissions] = await Promise.all([
+    getActiveSpinAssignment(userId),
+    supabase
+      .from('submissions')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId),
+  ]);
+  if (submissions.error) throw submissions.error;
 
+  const submissionPosition = (submissions.count ?? 0) + 1;
+  return {
+    assignment,
+    submissionPosition,
+    blocked: assignment?.submissionPosition != null
+      && assignment.submissionPosition <= submissionPosition,
+  };
+}
+
+function mapSpinOutcome(result: {
+  target_position: number;
+  reward_amount: number;
+  segment_label: string;
+  won: boolean;
+}): SpinOutcome {
   return {
     targetPosition: result.target_position,
     rewardAmount: Number(result.reward_amount),
     segmentLabel: result.segment_label,
     won: result.won,
+  };
+}
+
+export async function spinAssignedReward(): Promise<SpinOutcome | null> {
+  const { data, error } = await supabase.rpc('spin_spin_assignment');
+  if (error) {
+    console.error('Failed to spin assigned Spin & Win reward:', error);
+    return null;
+  }
+
+  const result = data?.[0];
+  if (!result) {
+    console.error('Spin & Win spin RPC returned no result');
+    return null;
+  }
+
+  return mapSpinOutcome(result);
+}
+
+export async function claimSpinAssignment(): Promise<SpinClaimResult | null> {
+  const { data, error } = await supabase.rpc('claim_spin_assignment');
+  if (error) {
+    console.error('Failed to claim Spin & Win reward:', error);
+    return null;
+  }
+
+  const result = data?.[0];
+  if (!result) {
+    console.error('Spin & Win claim RPC returned no result');
+    return null;
+  }
+
+  return {
+    ...mapSpinOutcome(result),
+    balance: Number(result.balance),
+    onHoldBalance: Number(result.on_hold_balance),
+    shortfall: Number(result.shortfall),
   };
 }
 

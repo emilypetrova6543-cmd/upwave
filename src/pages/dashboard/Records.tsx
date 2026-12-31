@@ -13,6 +13,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { creditReferrerCloud, fetchProfile, releaseOnHoldFundsToBalance, updateProfile, type ProfileData } from '@/lib/profileStore';
 import { useBalance } from '@/context/BalanceContext';
 import { PENDING_PRODUCT_UPDATED_EVENT, SUBMISSIONS_UPDATED_EVENT } from '@/lib/submissionEvents';
+import { checkSpinSubmissionGate } from '@/lib/eventSettingsStore';
 
 function areSubmissionListsEqual(current: ProductSubmissionRecord[], next: ProductSubmissionRecord[]) {
   if (current.length !== next.length) return false;
@@ -52,6 +53,9 @@ export default function Records() {
   const [cloudProfile, setCloudProfile] = useState<ProfileData | null>(null);
   const [submissions, setSubmissions] = useState<ProductSubmissionRecord[]>([]);
   const [pendingProduct, setPendingProductState] = useState<PendingProduct | null>(null);
+  const [spinGateStatus, setSpinGateStatus] = useState<'checking' | 'clear' | 'blocked' | 'error'>('checking');
+  const [spinGatePosition, setSpinGatePosition] = useState<number | null>(null);
+  const [submittingPending, setSubmittingPending] = useState(false);
   const navigate = useNavigate();
 
   const applySubmissions = useCallback((next: ProductSubmissionRecord[]) => {
@@ -66,6 +70,23 @@ export default function Records() {
     if (!user) return;
     const profile = await fetchProfile(user.id);
     if (profile) setCloudProfile(profile);
+  }, [user]);
+
+  const refreshSpinGate = useCallback(async () => {
+    if (!user) return { blocked: false, failed: false, submissionPosition: null as number | null };
+    setSpinGateStatus('checking');
+    try {
+      const gate = await checkSpinSubmissionGate(user.id);
+      setSpinGatePosition(gate.assignment?.submissionPosition ?? null);
+      setSpinGateStatus(gate.blocked ? 'blocked' : 'clear');
+      if (gate.blocked) window.dispatchEvent(new CustomEvent('dm-spin-gate-open'));
+      return { blocked: gate.blocked, failed: false, submissionPosition: gate.submissionPosition };
+    } catch (error) {
+      console.error('Failed to validate the Spin & Win submission gate:', error);
+      setSpinGatePosition(null);
+      setSpinGateStatus('error');
+      return { blocked: true, failed: true, submissionPosition: null };
+    }
   }, [user]);
 
   const syncSubmissionsFromCache = useCallback(() => {
@@ -117,6 +138,26 @@ export default function Records() {
   }, [user, syncSubmissionsFromCache, syncPendingFromCache, loadProfileData, loadSubmissionData, loadPendingData]);
 
   useEffect(() => {
+    if (user) void refreshSpinGate();
+  }, [user, refreshSpinGate]);
+
+  useEffect(() => {
+    if (!user) return;
+    const handleSpinClaimed = (event: Event) => {
+      const detail = (event as CustomEvent<{ eventType?: string }>).detail;
+      if (detail?.eventType !== 'spin') return;
+      void Promise.all([
+        refreshSpinGate(),
+        fetchProfile(user.id, true).then(profile => {
+          if (profile) setCloudProfile(profile);
+        }),
+      ]);
+    };
+    window.addEventListener('dm-event-claimed', handleSpinClaimed);
+    return () => window.removeEventListener('dm-event-claimed', handleSpinClaimed);
+  }, [user, refreshSpinGate]);
+
+  useEffect(() => {
     if (!user) return;
 
     const handleSubmissionEvent: EventListener = (event) => {
@@ -165,6 +206,9 @@ export default function Records() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles', filter: `user_id=eq.${user.id}` }, () => {
         void loadProfileData();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'spin_assignments', filter: `user_id=eq.${user.id}` }, () => {
+        void refreshSpinGate();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions', filter: `user_id=eq.${user.id}` }, () => {
         void loadSubmissionData();
       })
@@ -176,7 +220,7 @@ export default function Records() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [user, loadProfileData, loadSubmissionData, loadPendingData]);
+  }, [user, loadProfileData, loadSubmissionData, loadPendingData, refreshSpinGate]);
 
   if (!user) return null;
 
@@ -184,58 +228,79 @@ export default function Records() {
 
   const currentBalance = cloudProfile?.balance ?? globalBalance;
   const hasNegativeBalance = currentBalance < 0;
-  const negativeCleared = cloudProfile?.negative_cleared ?? false;
+  const pendingSubmitBlocked = submittingPending || spinGateStatus !== 'clear' || hasNegativeBalance;
+  const openSpinGate = () => window.dispatchEvent(new CustomEvent('dm-spin-gate-open'));
 
   const handleSubmitPending = async () => {
-    if (!pendingProduct) return;
+    if (!pendingProduct || submittingPending) return;
+    setSubmittingPending(true);
+    try {
+      const spinGate = await refreshSpinGate();
+      if (spinGate.failed) {
+        toast.error('Unable to verify your Spin & Win requirement. This task cannot be submitted yet.', { duration: 7000 });
+        return;
+      }
+      if (spinGate.blocked) {
+        toast.error(`Spin and claim the assigned reward before submitting product #${spinGate.submissionPosition}.`, { duration: 7000 });
+        return;
+      }
 
-    // If balance is negative and admin hasn't cleared it, redirect to deposit
-    if (hasNegativeBalance && !negativeCleared) {
-      navigate('/dashboard/wallet');
-      return;
-    }
+      const freshProfile = await fetchProfile(user.id, true);
+      if (!freshProfile) {
+        toast.error('Unable to verify your balance. This task cannot be submitted yet.', { duration: 7000 });
+        return;
+      }
+      setCloudProfile(freshProfile);
+      if (freshProfile.balance < 0) {
+        toast.error(`Your balance is -$${Math.abs(freshProfile.balance).toFixed(2)}. Top up before submitting this task.`, { duration: 8000 });
+        navigate('/dashboard/wallet');
+        return;
+      }
 
-    const createdSubmission = await addSubmission({
-      id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
-      userId: user.id,
-      productName: pendingProduct.productName,
-      productImage: pendingProduct.productImage,
-      cost: pendingProduct.cost,
-      commission: pendingProduct.commission,
-      profit: pendingProduct.profit,
-      rating: userRating || undefined,
-      review: userReview || undefined,
-      submittedAt: new Date().toISOString(),
-      group: pendingProduct.group,
-      isPremium: pendingProduct.isPremium,
-    });
-    if (!createdSubmission) {
-      toast.error('Unable to submit the pending task right now. Please try again.');
-      return;
-    }
-
-    applySubmissions(getUserSubmissions(user.id));
-
-    // If negative was cleared, on-hold was already returned to balance — only add profit
-    if (negativeCleared) {
-      await updateProfile(user.id, {
-        balance: (cloudProfile?.balance ?? 0) + pendingProduct.profit,
-        negative_cleared: false,
+      const createdSubmission = await addSubmission({
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
+        userId: user.id,
+        productName: pendingProduct.productName,
+        productImage: pendingProduct.productImage,
+        cost: pendingProduct.cost,
+        commission: pendingProduct.commission,
+        profit: pendingProduct.profit,
+        rating: userRating || undefined,
+        review: userReview || undefined,
+        submittedAt: new Date().toISOString(),
+        group: pendingProduct.group,
+        isPremium: pendingProduct.isPremium,
       });
-    } else {
-      await releaseOnHoldFundsToBalance(user.id, pendingProduct.profit);
-    }
-    if (cloudProfile?.referred_by) {
-      await creditReferrerCloud(cloudProfile.referred_by, pendingProduct.profit, user.id);
-    }
+      if (!createdSubmission) {
+        toast.error('Unable to submit the pending task right now. Please try again.');
+        return;
+      }
 
-    await clearPendingProduct(user.id);
-    applyPendingProduct(null);
-    toast.success(`Pending product submitted! Earned $${pendingProduct.profit.toFixed(2)}`);
-    setShowPendingDialog(false);
-    setUserRating(0);
-    setUserReview('');
-    void loadProfileData();
+      applySubmissions(getUserSubmissions(user.id));
+
+      // If negative was cleared, on-hold was already returned to balance — only add profit
+      if (freshProfile.negative_cleared) {
+        await updateProfile(user.id, {
+          balance: freshProfile.balance + pendingProduct.profit,
+          negative_cleared: false,
+        });
+      } else {
+        await releaseOnHoldFundsToBalance(user.id, pendingProduct.profit);
+      }
+      if (freshProfile.referred_by) {
+        await creditReferrerCloud(freshProfile.referred_by, pendingProduct.profit, user.id);
+      }
+
+      await clearPendingProduct(user.id);
+      applyPendingProduct(null);
+      toast.success(`Pending product submitted! Earned $${pendingProduct.profit.toFixed(2)}`);
+      setShowPendingDialog(false);
+      setUserRating(0);
+      setUserReview('');
+      void loadProfileData();
+    } finally {
+      setSubmittingPending(false);
+    }
   };
 
   const openPendingSubmit = () => {
@@ -250,6 +315,19 @@ export default function Records() {
         <h1 className="font-display text-2xl font-bold">Submission Records</h1>
         <p className="text-muted-foreground text-sm mt-1">View all your product submissions</p>
       </div>
+
+      {spinGateStatus === 'blocked' && (
+        <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-center">
+          <p className="text-sm font-semibold">Complete and claim your assigned Spin &amp; Win reward before submitting the pending product at position #{spinGatePosition}.</p>
+          <Button type="button" onClick={openSpinGate} className="font-bold">Open Spin &amp; Win</Button>
+        </div>
+      )}
+      {spinGateStatus === 'error' && (
+        <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-center">
+          <p className="text-sm font-semibold">We couldn’t verify your Spin &amp; Win assignment. Pending task submission remains locked.</p>
+          <Button type="button" variant="outline" onClick={() => { void refreshSpinGate(); }}>Retry Check</Button>
+        </div>
+      )}
 
       {/* Summary Stats - 3 columns */}
       <div className="grid grid-cols-3 gap-3">
@@ -408,6 +486,18 @@ export default function Records() {
       <Dialog open={showPendingDialog} onOpenChange={setShowPendingDialog}>
         <DialogContent className="w-[calc(100vw-1rem)] max-w-2xl max-h-[95vh] p-0 overflow-y-auto bg-background border rounded-2xl shadow-xl" aria-describedby={undefined}>
           <DialogTitle className="sr-only">Pending Product Submission</DialogTitle>
+          {spinGateStatus === 'blocked' && (
+            <div role="alert" className="mx-5 mt-5 flex flex-col items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-center">
+              <p className="text-sm font-semibold">Spin &amp; Win must be completed and its reward claimed before submitting this product.</p>
+              <Button type="button" onClick={openSpinGate} className="font-bold">Open Spin &amp; Win</Button>
+            </div>
+          )}
+          {spinGateStatus === 'error' && (
+            <div role="alert" className="mx-5 mt-5 flex flex-col items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-center">
+              <p className="text-sm font-semibold">We couldn’t verify your Spin &amp; Win assignment. Submission remains locked.</p>
+              <Button type="button" variant="outline" onClick={() => { void refreshSpinGate(); }}>Retry Check</Button>
+            </div>
+          )}
           {pendingProduct && (
             <div className="text-center">
               {pendingProduct.isPremium && pendingProduct.secondProduct ? (
@@ -499,7 +589,7 @@ export default function Records() {
                 <Textarea value={userReview} onChange={e => setUserReview(e.target.value)} placeholder="Review (optional): Share your thoughts..." className="min-h-[60px] resize-none rounded-xl border-2 bg-background px-4 py-3 text-base" />
               </div>
               <div className="px-5 pt-5 pb-6">
-                {hasNegativeBalance && !negativeCleared ? (
+                {hasNegativeBalance ? (
                   <>
                     <p className="text-sm font-bold text-destructive mb-3">
                       Negative Balance: -${Math.abs(currentBalance).toFixed(2)}
@@ -509,8 +599,8 @@ export default function Records() {
                     </Button>
                   </>
                 ) : (
-                  <Button onClick={handleSubmitPending} className="h-[4.5rem] w-full rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 font-display text-lg font-bold text-white hover:from-blue-700 hover:to-blue-600">
-                    Submit Task
+                  <Button onClick={handleSubmitPending} disabled={pendingSubmitBlocked} className="h-[4.5rem] w-full rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 font-display text-lg font-bold text-white hover:from-blue-700 hover:to-blue-600">
+                    {submittingPending ? 'Submitting...' : spinGateStatus === 'blocked' ? 'Claim Spin & Win First' : spinGateStatus === 'checking' ? 'Checking Spin Requirement...' : spinGateStatus === 'error' ? 'Retry Spin Check' : 'Submit Task'}
                   </Button>
                 )}
               </div>

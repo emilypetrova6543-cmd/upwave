@@ -160,6 +160,13 @@ export default function EventSettings() {
       custom_reward_amount: selectedAmount,
       consumed: false,
       consumed_at: null,
+      spun_at: null,
+      spun_target_position: null,
+      spun_reward_amount: null,
+      spun_segment_label: null,
+      claimed_balance: null,
+      claimed_on_hold_balance: null,
+      claimed_shortfall: null,
     }, { onConflict: 'user_id' });
 
     if (error) {

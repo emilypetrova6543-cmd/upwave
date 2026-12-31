@@ -170,11 +170,21 @@ export type Database = {
           custom_win_amount: number | null
           forced_mode: string
           id: string
+          spun_at: string | null
+          spun_reward_amount: number | null
+          spun_segment_label: string | null
+          spun_target_position: number | null
           submission_position: number | null
           target_position: number | null
           user_id: string
+          claimed_balance: number | null
+          claimed_on_hold_balance: number | null
+          claimed_shortfall: number | null
         }
         Insert: {
+          claimed_balance?: number | null
+          claimed_on_hold_balance?: number | null
+          claimed_shortfall?: number | null
           consumed?: boolean
           consumed_at?: string | null
           created_at?: string
@@ -182,11 +192,18 @@ export type Database = {
           custom_win_amount?: number | null
           forced_mode?: string
           id?: string
+          spun_at?: string | null
+          spun_reward_amount?: number | null
+          spun_segment_label?: string | null
+          spun_target_position?: number | null
           submission_position?: number | null
           target_position?: number | null
           user_id: string
         }
         Update: {
+          claimed_balance?: number | null
+          claimed_on_hold_balance?: number | null
+          claimed_shortfall?: number | null
           consumed?: boolean
           consumed_at?: string | null
           created_at?: string
@@ -194,6 +211,10 @@ export type Database = {
           custom_win_amount?: number | null
           forced_mode?: string
           id?: string
+          spun_at?: string | null
+          spun_reward_amount?: number | null
+          spun_segment_label?: string | null
+          spun_target_position?: number | null
           submission_position?: number | null
           target_position?: number | null
           user_id?: string
@@ -634,7 +655,28 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_spin_assignment: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          balance: number
+          on_hold_balance: number
+          reward_amount: number
+          segment_label: string
+          shortfall: number
+          target_position: number
+          won: boolean
+        }[]
+      }
       consume_spin_assignment: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          reward_amount: number
+          segment_label: string
+          target_position: number
+          won: boolean
+        }[]
+      }
+      spin_spin_assignment: {
         Args: Record<PropertyKey, never>
         Returns: {
           reward_amount: number

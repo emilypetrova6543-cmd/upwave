@@ -66,7 +66,7 @@ export default function EventRewardPopup() {
       // Position gating: if admin set a specific position, only show the popup
       // when the user has reached (i.e. is about to submit) that exact position.
       // If position is null, behave as before (always show when claimable).
-      if (position !== null && activePosition !== position) continue;
+      if (position !== null && activePosition < position) continue;
 
       if (type === 'checkin') {
         setPending({
@@ -98,17 +98,20 @@ export default function EventRewardPopup() {
     const onTaskSubmitted = () => { void evaluate(); };
     const onSubmissionStoreChanged = () => { void evaluate(); };
     const onPendingProductChanged = () => { void evaluate(); };
+    const onSpinGateOpen = () => { void evaluate(); };
     window.addEventListener('dm-event-claimed', onClaimed);
     window.addEventListener('dm-event-assignments-changed', onAssignmentsChanged);
     window.addEventListener('dm-task-submitted-for-events', onTaskSubmitted);
     window.addEventListener(SUBMISSIONS_UPDATED_EVENT, onSubmissionStoreChanged);
     window.addEventListener(PENDING_PRODUCT_UPDATED_EVENT, onPendingProductChanged);
+    window.addEventListener('dm-spin-gate-open', onSpinGateOpen);
     return () => {
       window.removeEventListener('dm-event-claimed', onClaimed);
       window.removeEventListener('dm-event-assignments-changed', onAssignmentsChanged);
       window.removeEventListener('dm-task-submitted-for-events', onTaskSubmitted);
       window.removeEventListener(SUBMISSIONS_UPDATED_EVENT, onSubmissionStoreChanged);
       window.removeEventListener(PENDING_PRODUCT_UPDATED_EVENT, onPendingProductChanged);
+      window.removeEventListener('dm-spin-gate-open', onSpinGateOpen);
     };
   }, [evaluate]);
 

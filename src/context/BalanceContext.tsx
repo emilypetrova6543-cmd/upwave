@@ -43,9 +43,9 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
   const mountedRef = useRef(true);
 
   const fetchBalanceFromDB = useCallback(async () => {
-    if (!user) return;
-    const profile = await fetchProfile(user.id);
-    if (!profile || !mountedRef.current) return;
+    if (!user) return false;
+    const profile = await fetchProfile(user.id, true);
+    if (!profile || !mountedRef.current) return false;
     const next: BalanceState = {
       balance: profile.balance,
       onHoldBalance: profile.on_hold_balance,
@@ -53,7 +53,13 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
     };
     setState(next);
     writeCache(user.id, next);
+    return true;
   }, [user]);
+
+  const refreshBalance = useCallback(async () => {
+    const refreshed = await fetchBalanceFromDB();
+    if (user && !refreshed) throw new Error('Unable to refresh the current profile balance.');
+  }, [fetchBalanceFromDB, user]);
 
   // On mount / user change: read cache immediately, then fetch from DB
   useEffect(() => {
@@ -105,7 +111,7 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
   }, [user, fetchBalanceFromDB]);
 
   return (
-    <BalanceContext.Provider value={{ ...state, refreshBalance: fetchBalanceFromDB }}>
+    <BalanceContext.Provider value={{ ...state, refreshBalance }}>
       {children}
     </BalanceContext.Provider>
   );
