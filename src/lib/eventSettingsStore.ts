@@ -108,13 +108,20 @@ export async function canClaimEvent(userId: string, eventType: string, intervalH
   return diffHours >= intervalHours;
 }
 
+export type SpinForcedMode = 'random' | 'force_win' | 'force_lose';
+
 export interface SpinAssignment {
-  spinOutcome: 'win' | 'lose';
-  spinCount: number;
-  winSegmentIndex: number | null;
-  loseSegmentIndex: number | null;
-  spinsUsed: number;
-  spinsRemaining: number;
+  submissionPosition: number | null;
+  forcedMode: SpinForcedMode;
+  targetPosition: number | null;
+  customWinAmount: number | null;
+}
+
+export interface ConsumedSpinResult {
+  targetPosition: number;
+  rewardAmount: number;
+  segmentLabel: string;
+  won: boolean;
 }
 
 export interface UnclaimedAssignedEvent {
@@ -128,23 +135,24 @@ export interface UnclaimedAssignedEvent {
  * Used by TaskSubmission to gate task starts on a specific product position.
  */
 export async function getUnclaimedAssignedEvents(userId: string): Promise<UnclaimedAssignedEvent[]> {
-  const { data: assignments } = await supabase
+  const { data: assignments, error: assignmentError } = await supabase
     .from('event_assignments')
     .select('event_type, event_position')
     .eq('user_id', userId);
-  if (!assignments || assignments.length === 0) return [];
+  if (assignmentError) {
+    console.error('Failed to load assigned events:', assignmentError);
+    return [];
+  }
 
   const results: UnclaimedAssignedEvent[] = [];
-  for (const a of assignments as any[]) {
+  for (const a of assignments ?? []) {
     const type = a.event_type as 'checkin' | 'spin' | 'magic_box';
+    if (type === 'spin') continue;
     let intervalHours = 24;
     let enabled = false;
     if (type === 'checkin') {
       const cfg = await getCheckInConfig();
       enabled = cfg.enabled; intervalHours = cfg.intervalHours;
-    } else if (type === 'spin') {
-      const cfg = await getSpinConfig();
-      enabled = cfg.enabled;
     } else {
       const cfg = await getMagicBoxConfig();
       enabled = cfg.enabled;
@@ -154,43 +162,65 @@ export async function getUnclaimedAssignedEvents(userId: string): Promise<Unclai
     if (!claimable) continue;
     results.push({ type, position: a.event_position ?? null });
   }
+
+  const spinConfig = await getSpinConfig();
+  if (spinConfig.enabled) {
+    const { data: spinAssignment, error: spinError } = await supabase
+      .from('spin_assignments')
+      .select('submission_position')
+      .eq('user_id', userId)
+      .eq('consumed', false)
+      .maybeSingle();
+    if (spinError) {
+      console.error('Failed to load active Spin & Win assignment:', spinError);
+    } else if (spinAssignment?.submission_position != null) {
+      results.push({ type: 'spin', position: spinAssignment.submission_position });
+    }
+  }
+
   return results;
 }
 
-// Fetch the spin assignment + remaining spins for a user
 export async function getSpinAssignment(userId: string): Promise<SpinAssignment | null> {
-  const { data } = await supabase
-    .from('event_assignments')
-    .select('assigned_at, spin_outcome, spin_count, win_segment_index, lose_segment_index')
+  const { data, error } = await supabase
+    .from('spin_assignments')
+    .select('submission_position, forced_mode, target_position, custom_win_amount')
     .eq('user_id', userId)
-    .eq('event_type', 'spin')
+    .eq('consumed', false)
     .maybeSingle();
 
+  if (error) {
+    console.error('Failed to load active Spin & Win assignment:', error);
+    return null;
+  }
   if (!data) return null;
 
-  const assignedAt = (data as any).assigned_at as string | null;
-  let claimsQuery = supabase
-    .from('event_claims')
-    .select('id', { count: 'exact', head: true })
-    .eq('user_id', userId)
-    .eq('event_type', 'spin');
+  return {
+    submissionPosition: data.submission_position,
+    forcedMode: data.forced_mode as SpinForcedMode,
+    targetPosition: data.target_position,
+    customWinAmount: data.custom_win_amount === null ? null : Number(data.custom_win_amount),
+  };
+}
 
-  if (assignedAt) {
-    claimsQuery = claimsQuery.gte('claimed_at', assignedAt);
+export async function consumeSpinAssignment(): Promise<ConsumedSpinResult | null> {
+  const { data, error } = await supabase.rpc('consume_spin_assignment');
+  if (error) {
+    console.error('Failed to consume Spin & Win assignment:', error);
+    return null;
   }
 
-  const { count } = await claimsQuery;
-
-  const spinCount = (data as any).spin_count ?? 1;
-  const spinsUsed = count ?? 0;
+  const result = data?.[0];
+  if (!result) {
+    console.error('Spin & Win consume RPC returned no result');
+    return null;
+  }
 
   return {
-    spinOutcome: ((data as any).spin_outcome as 'win' | 'lose') ?? 'lose',
-    spinCount,
-    winSegmentIndex: (data as any).win_segment_index ?? null,
-    loseSegmentIndex: (data as any).lose_segment_index ?? null,
-    spinsUsed,
-    spinsRemaining: Math.max(0, spinCount - spinsUsed),
+    targetPosition: result.target_position,
+    rewardAmount: Number(result.reward_amount),
+    segmentLabel: result.segment_label,
+    won: result.won,
   };
 }
 

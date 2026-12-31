@@ -406,7 +406,7 @@ export default function Records() {
 
       {/* Pending Submission Dialog */}
       <Dialog open={showPendingDialog} onOpenChange={setShowPendingDialog}>
-        <DialogContent className="w-[100vw] h-[100vh] max-w-[100vw] max-h-[100vh] sm:w-full sm:max-w-lg sm:h-auto sm:max-h-[95vh] p-0 overflow-y-auto bg-background border-0 sm:border sm:rounded-lg rounded-none" aria-describedby={undefined}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-2xl max-h-[95vh] p-0 overflow-y-auto bg-background border rounded-2xl shadow-xl" aria-describedby={undefined}>
           <DialogTitle className="sr-only">Pending Product Submission</DialogTitle>
           {pendingProduct && (
             <div className="text-center">
@@ -469,42 +469,36 @@ export default function Records() {
                   <div className="bg-amber-500/10 border-b border-amber-500/20 px-5 py-2">
                     <p className="text-xs font-bold text-amber-600 uppercase tracking-wider">⚠ Pending Product</p>
                   </div>
-                  <h2 className="font-display text-lg font-bold pt-5 px-5">{pendingProduct.productName}</h2>
-                  <div className="px-8 py-4">
-                    <div className="rounded-xl overflow-hidden border shadow-md mx-auto max-w-[200px]">
-                      <img src={pendingProduct.productImage} alt={pendingProduct.productName} className="w-full h-48 object-cover" />
+                  <h2 className="font-display text-xl font-bold pt-6 px-12">{pendingProduct.productName}</h2>
+                  <div className="px-5 pt-5">
+                    <div className="mx-auto aspect-square w-full max-w-[28rem] overflow-hidden rounded-2xl border bg-white shadow-md">
+                      <img src={pendingProduct.productImage} alt={pendingProduct.productName} className="h-full w-full object-contain p-4" />
                     </div>
                   </div>
-                  <div className="space-y-1 px-5 pb-3">
-                    <p className="text-sm text-muted-foreground">
-                      Cost: <span className="font-bold text-foreground">${pendingProduct.cost.toFixed(2)}</span>
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      Profit: <span className="font-bold text-green-600">${pendingProduct.profit.toFixed(2)}</span>
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      Commission: <span className="font-bold text-foreground">{pendingProduct.commission}%</span>
-                    </p>
+                  <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 pt-5 text-base text-muted-foreground sm:text-lg">
+                    <p>Cost: <span className="font-bold text-foreground">${pendingProduct.cost.toFixed(2)}</span></p>
+                    <span aria-hidden="true" className="text-muted-foreground/60">•</span>
+                    <p>Commission: <span className="font-bold text-foreground">{pendingProduct.commission}%</span></p>
+                    <span aria-hidden="true" className="text-muted-foreground/60">•</span>
+                    <p>Profit: <span className="font-bold text-emerald-600">${pendingProduct.profit.toFixed(2)}</span></p>
                   </div>
                 </>
               )}
 
-              <div className="border-t mx-5" />
-              <div className="px-5 pt-3 pb-2">
-                <p className="text-sm text-muted-foreground mb-2">Rating (optional):</p>
+              <div className="flex flex-wrap items-center justify-center gap-3 px-5 pt-5 pb-4">
+                <p className="text-base">Rating (optional):</p>
                 <div className="flex justify-center gap-1">
                   {[1, 2, 3, 4, 5].map(star => (
-                    <button key={star} onClick={() => setUserRating(prev => prev === star ? 0 : star)} className="focus:outline-none">
-                      <Star className={`h-7 w-7 transition-colors ${star <= userRating ? 'fill-amber-400 text-amber-400' : 'text-muted-foreground/30'}`} />
+                    <button key={star} type="button" aria-label={`Rate ${star} out of 5 stars`} aria-pressed={star === userRating} onClick={() => setUserRating(prev => prev === star ? 0 : star)} className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <Star aria-hidden="true" className={`h-8 w-8 transition-colors ${star <= userRating ? 'fill-amber-400 text-amber-400' : 'text-muted-foreground/50'}`} />
                     </button>
                   ))}
                 </div>
               </div>
-              <div className="px-5 pb-4">
-                <p className="text-sm text-muted-foreground mb-2">Review (optional):</p>
-                <Textarea value={userReview} onChange={e => setUserReview(e.target.value)} placeholder="Share your thoughts..." className="text-sm min-h-[60px]" />
+              <div className="px-5">
+                <Textarea value={userReview} onChange={e => setUserReview(e.target.value)} placeholder="Review (optional): Share your thoughts..." className="min-h-[60px] resize-none rounded-xl border-2 bg-background px-4 py-3 text-base" />
               </div>
-              <div className="px-5 pb-5">
+              <div className="px-5 pt-5 pb-6">
                 {hasNegativeBalance && !negativeCleared ? (
                   <>
                     <p className="text-sm font-bold text-destructive mb-3">
@@ -515,7 +509,7 @@ export default function Records() {
                     </Button>
                   </>
                 ) : (
-                  <Button onClick={handleSubmitPending} className="w-full font-bold font-display text-sm py-3">
+                  <Button onClick={handleSubmitPending} className="h-[4.5rem] w-full rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 font-display text-lg font-bold text-white hover:from-blue-700 hover:to-blue-600">
                     Submit Task
                   </Button>
                 )}
