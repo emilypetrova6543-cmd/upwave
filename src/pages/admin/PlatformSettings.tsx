@@ -417,7 +417,7 @@ export default function PlatformSettings() {
         {/* Events Settings */}
         <CollapsibleSection
           title="Events & Rewards"
-          subtitle="Manage check-in, spin wheel, and magic box events"
+          subtitle="Manage check-in and Spin & Win events"
           icon={<Gamepad2 className="h-4 w-4 text-pink-500" />}
           iconBg="bg-pink-500/10"
         >

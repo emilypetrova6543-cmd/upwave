@@ -161,6 +161,45 @@ export type Database = {
         }
         Relationships: []
       }
+      spin_assignments: {
+        Row: {
+          consumed: boolean
+          consumed_at: string | null
+          created_at: string
+          custom_reward_amount: number | null
+          custom_win_amount: number | null
+          forced_mode: string
+          id: string
+          submission_position: number | null
+          target_position: number | null
+          user_id: string
+        }
+        Insert: {
+          consumed?: boolean
+          consumed_at?: string | null
+          created_at?: string
+          custom_reward_amount?: number | null
+          custom_win_amount?: number | null
+          forced_mode?: string
+          id?: string
+          submission_position?: number | null
+          target_position?: number | null
+          user_id: string
+        }
+        Update: {
+          consumed?: boolean
+          consumed_at?: string | null
+          created_at?: string
+          custom_reward_amount?: number | null
+          custom_win_amount?: number | null
+          forced_mode?: string
+          id?: string
+          submission_position?: number | null
+          target_position?: number | null
+          user_id?: string
+        }
+        Relationships: []
+      }
       landing_images: {
         Row: {
           image_url: string | null
@@ -595,7 +634,17 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      consume_spin_assignment: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          reward_amount: number
+          segment_label: string
+          target_position: number
+          won: boolean
+        }[]
+      }
       has_role: { Args: { _role: string; _user_id: string }; Returns: boolean }
+      is_admin_or_super_admin: { Args: { _user_id: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never

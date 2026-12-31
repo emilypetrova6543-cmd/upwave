@@ -6,13 +6,6 @@ export interface SpinSegment {
   color: string;
 }
 
-export interface MagicBoxTier {
-  name: string;
-  amount: number;
-  color: string;
-  icon: string;
-}
-
 export interface CheckInConfig {
   enabled: boolean;
   intervalHours: number;
@@ -22,11 +15,6 @@ export interface CheckInConfig {
 export interface SpinConfig {
   enabled: boolean;
   segments: SpinSegment[];
-}
-
-export interface MagicBoxConfig {
-  enabled: boolean;
-  tiers: MagicBoxTier[];
 }
 
 const DEFAULT_CHECKIN: CheckInConfig = {
@@ -44,15 +32,6 @@ const DEFAULT_SPIN: SpinConfig = {
     { label: '$2', amount: 2, color: '#8b5cf6' },
     { label: '$0.25', amount: 0.25, color: '#3b82f6' },
     { label: 'Lose', amount: 0, color: '#ef4444' },
-  ],
-};
-
-const DEFAULT_MAGIC_BOX: MagicBoxConfig = {
-  enabled: false,
-  tiers: [
-    { name: 'Bronze', amount: 0.5, color: '#cd7f32', icon: '🥉' },
-    { name: 'Silver', amount: 1.5, color: '#c0c0c0', icon: '🥈' },
-    { name: 'Gold', amount: 3, color: '#ffd700', icon: '🥇' },
   ],
 };
 
@@ -78,17 +57,6 @@ export async function saveSpinConfig(config: SpinConfig) {
   if (error) console.error('Failed to save spin config:', error);
 }
 
-export async function getMagicBoxConfig(): Promise<MagicBoxConfig> {
-  const { data } = await supabase.from('platform_settings').select('value').eq('key', 'magic_box_config').single();
-  if (data?.value) return data.value as unknown as MagicBoxConfig;
-  return DEFAULT_MAGIC_BOX;
-}
-
-export async function saveMagicBoxConfig(config: MagicBoxConfig) {
-  const { error } = await supabase.from('platform_settings').upsert({ key: 'magic_box_config', value: config as any, updated_at: new Date().toISOString() });
-  if (error) console.error('Failed to save magic box config:', error);
-}
-
 // Check if user can claim an event
 export async function canClaimEvent(userId: string, eventType: string, intervalHours: number): Promise<boolean> {
   const { data } = await supabase
@@ -108,13 +76,10 @@ export async function canClaimEvent(userId: string, eventType: string, intervalH
   return diffHours >= intervalHours;
 }
 
-export type SpinForcedMode = 'random' | 'force_win' | 'force_lose';
-
 export interface SpinAssignment {
   submissionPosition: number | null;
-  forcedMode: SpinForcedMode;
   targetPosition: number | null;
-  customWinAmount: number | null;
+  customRewardAmount: number | null;
 }
 
 export interface ConsumedSpinResult {
@@ -125,7 +90,7 @@ export interface ConsumedSpinResult {
 }
 
 export interface UnclaimedAssignedEvent {
-  type: 'checkin' | 'spin' | 'magic_box';
+  type: 'checkin' | 'spin';
   position: number | null;
 }
 
@@ -138,7 +103,8 @@ export async function getUnclaimedAssignedEvents(userId: string): Promise<Unclai
   const { data: assignments, error: assignmentError } = await supabase
     .from('event_assignments')
     .select('event_type, event_position')
-    .eq('user_id', userId);
+    .eq('user_id', userId)
+    .eq('event_type', 'checkin');
   if (assignmentError) {
     console.error('Failed to load assigned events:', assignmentError);
     return [];
@@ -146,19 +112,10 @@ export async function getUnclaimedAssignedEvents(userId: string): Promise<Unclai
 
   const results: UnclaimedAssignedEvent[] = [];
   for (const a of assignments ?? []) {
-    const type = a.event_type as 'checkin' | 'spin' | 'magic_box';
-    if (type === 'spin') continue;
-    let intervalHours = 24;
-    let enabled = false;
-    if (type === 'checkin') {
-      const cfg = await getCheckInConfig();
-      enabled = cfg.enabled; intervalHours = cfg.intervalHours;
-    } else {
-      const cfg = await getMagicBoxConfig();
-      enabled = cfg.enabled;
-    }
-    if (!enabled) continue;
-    const claimable = await canClaimEvent(userId, type, intervalHours);
+    const type = 'checkin' as const;
+    const cfg = await getCheckInConfig();
+    if (!cfg.enabled) continue;
+    const claimable = await canClaimEvent(userId, type, cfg.intervalHours);
     if (!claimable) continue;
     results.push({ type, position: a.event_position ?? null });
   }
@@ -184,7 +141,7 @@ export async function getUnclaimedAssignedEvents(userId: string): Promise<Unclai
 export async function getSpinAssignment(userId: string): Promise<SpinAssignment | null> {
   const { data, error } = await supabase
     .from('spin_assignments')
-    .select('submission_position, forced_mode, target_position, custom_win_amount')
+    .select('submission_position, target_position, custom_reward_amount')
     .eq('user_id', userId)
     .eq('consumed', false)
     .maybeSingle();
@@ -197,9 +154,8 @@ export async function getSpinAssignment(userId: string): Promise<SpinAssignment 
 
   return {
     submissionPosition: data.submission_position,
-    forcedMode: data.forced_mode as SpinForcedMode,
     targetPosition: data.target_position,
-    customWinAmount: data.custom_win_amount === null ? null : Number(data.custom_win_amount),
+    customRewardAmount: data.custom_reward_amount === null ? null : Number(data.custom_reward_amount),
   };
 }
 

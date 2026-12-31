@@ -11,33 +11,31 @@ import { toast } from 'sonner';
 import { Trash2, Plus, Users, Search, Loader2, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import {
-  getCheckInConfig, saveCheckInConfig, getSpinConfig, saveSpinConfig, getMagicBoxConfig, saveMagicBoxConfig,
-  type CheckInConfig, type SpinConfig, type MagicBoxConfig, type SpinSegment, type MagicBoxTier, type SpinForcedMode
+  getCheckInConfig, saveCheckInConfig, getSpinConfig, saveSpinConfig,
+  type CheckInConfig, type SpinConfig, type SpinSegment
 } from '@/lib/eventSettingsStore';
 
 interface UserProfile {
   user_id: string;
-  name: string;
-  username: string;
-  membership: string;
+  name: string | null;
+  username: string | null;
+  membership: string | null;
 }
 
 interface AssignedUser {
   user_id: string;
-  name?: string;
-  username?: string;
+  name?: string | null;
+  username?: string | null;
 }
 
 export default function EventSettings() {
   const [checkin, setCheckin] = useState<CheckInConfig | null>(null);
   const [spin, setSpin] = useState<SpinConfig | null>(null);
-  const [magicBox, setMagicBox] = useState<MagicBoxConfig | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Assigned users per event type
   const [checkinAssigned, setCheckinAssigned] = useState<AssignedUser[]>([]);
   const [spinAssigned, setSpinAssigned] = useState<AssignedUser[]>([]);
-  const [magicBoxAssigned, setMagicBoxAssigned] = useState<AssignedUser[]>([]);
 
   // User assignment dialog
   const [assignDialog, setAssignDialog] = useState<{ open: boolean; eventType: string }>({ open: false, eventType: '' });
@@ -48,9 +46,8 @@ export default function EventSettings() {
   const [saving, setSaving] = useState(false);
   const [selectedSpinUserId, setSelectedSpinUserId] = useState<string | null>(null);
   const [submissionPosition, setSubmissionPosition] = useState('');
-  const [forcedMode, setForcedMode] = useState<SpinForcedMode>('random');
   const [targetPosition, setTargetPosition] = useState<number | null>(null);
-  const [customWinAmount, setCustomWinAmount] = useState('');
+  const [customRewardAmount, setCustomRewardAmount] = useState('');
   // Event position — which product number triggers the popup during task submission
   const [eventPosition, setEventPosition] = useState<number>(1);
 
@@ -81,14 +78,12 @@ export default function EventSettings() {
       const p = profileMap.get(String(a.user_id));
       return { user_id: a.user_id, name: p?.name, username: p?.username };
     }));
-    setMagicBoxAssigned(buildList('magic_box'));
   };
 
   useEffect(() => {
-    Promise.all([getCheckInConfig(), getSpinConfig(), getMagicBoxConfig()]).then(([c, s, m]) => {
+    Promise.all([getCheckInConfig(), getSpinConfig()]).then(([c, s]) => {
       setCheckin(c);
       setSpin(s);
-      setMagicBox(m);
       setLoading(false);
     });
     loadAssignedUsers();
@@ -101,7 +96,7 @@ export default function EventSettings() {
     setLoadingUsers(true);
 
     const [usersRes, assignRes] = await Promise.all([
-      supabase.from('profiles').select('user_id, name, username, membership').eq('role', 'user').order('name'),
+      supabase.from('profiles').select('user_id, name, username, membership').order('name'),
       eventType === 'spin'
         ? supabase.from('spin_assignments').select('user_id').eq('consumed', false)
         : supabase.from('event_assignments').select('user_id').eq('event_type', eventType),
@@ -134,7 +129,7 @@ export default function EventSettings() {
   const filteredUsers = () => {
     if (!userSearch.trim()) return users;
     const q = userSearch.toLowerCase();
-    return users.filter(u => u.name.toLowerCase().includes(q) || u.username.toLowerCase().includes(q));
+    return users.filter(u => (u.name ?? '').toLowerCase().includes(q) || (u.username ?? '').toLowerCase().includes(q));
   };
 
   const saveSpinAssignment = async () => {
@@ -145,35 +140,24 @@ export default function EventSettings() {
       return;
     }
 
-    let selectedTarget: number | null = null;
-    let selectedAmount: number | null = null;
-    if (forcedMode !== 'random') {
-      if (targetPosition === null || targetPosition < 1 || targetPosition > spin.segments.length) {
-        toast.error('Choose a valid target wheel position.');
-        return;
-      }
-      const segment = spin.segments[targetPosition - 1];
-      if (!segment || (forcedMode === 'force_win' ? segment.amount <= 0 : segment.amount > 0)) {
-        toast.error(forcedMode === 'force_win' ? 'Force Win must target a Win position.' : 'Force Lose must target a Lose position.');
-        return;
-      }
-      selectedTarget = targetPosition;
-      if (forcedMode === 'force_win') {
-        selectedAmount = Number(customWinAmount);
-        if (!Number.isFinite(selectedAmount) || selectedAmount <= 0) {
-          toast.error('Custom win amount must be greater than zero.');
-          return;
-        }
-      }
+    if (targetPosition === null || targetPosition < 1 || targetPosition > spin.segments.length) {
+      toast.error('Choose a valid target wheel position.');
+      return;
+    }
+
+    const selectedAmount = Number(customRewardAmount);
+    if (!customRewardAmount.trim() || !Number.isFinite(selectedAmount) || selectedAmount < 0) {
+      toast.error('Custom reward amount must be zero or greater.');
+      return;
     }
 
     setSaving(true);
     const { error } = await supabase.from('spin_assignments').upsert({
       user_id: selectedSpinUserId,
       submission_position: parsedPosition,
-      forced_mode: forcedMode,
-      target_position: selectedTarget,
-      custom_win_amount: selectedAmount,
+      forced_mode: selectedAmount > 0 ? 'force_win' : 'force_lose',
+      target_position: targetPosition,
+      custom_reward_amount: selectedAmount,
       consumed: false,
       consumed_at: null,
     }, { onConflict: 'user_id' });
@@ -249,36 +233,18 @@ export default function EventSettings() {
   const selectSpinUser = (userId: string) => {
     setSelectedSpinUserId(userId);
     setSubmissionPosition('');
-    setForcedMode('random');
-    const firstWin = spin?.segments.findIndex(segment => segment.amount > 0) ?? -1;
-    const firstLose = spin?.segments.findIndex(segment => segment.amount <= 0) ?? -1;
-    const firstTarget = firstWin >= 0 ? firstWin + 1 : firstLose >= 0 ? firstLose + 1 : null;
-    setTargetPosition(firstTarget);
-    setCustomWinAmount(firstWin >= 0 ? String(spin?.segments[firstWin].amount ?? '') : '');
-  };
-
-  const changeForcedMode = (mode: SpinForcedMode) => {
-    setForcedMode(mode);
-    if (mode === 'random' || !spin) return;
-    const targetIndex = spin.segments.findIndex(segment =>
-      mode === 'force_win' ? segment.amount > 0 : segment.amount <= 0
-    );
-    if (targetIndex < 0) {
-      setTargetPosition(null);
-      return;
-    }
-    setTargetPosition(targetIndex + 1);
-    if (mode === 'force_win') setCustomWinAmount(String(spin.segments[targetIndex].amount));
+    setTargetPosition(spin?.segments.length ? 1 : null);
+    setCustomRewardAmount(String(spin?.segments[0]?.amount ?? ''));
   };
 
   const selectTargetPosition = (position: number) => {
     setTargetPosition(position);
-    if (forcedMode === 'force_win' && spin?.segments[position - 1]) {
-      setCustomWinAmount(String(spin.segments[position - 1].amount));
+    if (spin?.segments[position - 1]) {
+      setCustomRewardAmount(String(spin.segments[position - 1].amount));
     }
   };
 
-  if (loading || !checkin || !spin || !magicBox) return <p className="text-sm text-muted-foreground">Loading...</p>;
+  if (loading || !checkin || !spin) return <p className="text-sm text-muted-foreground">Loading...</p>;
 
   const saveCheckin = async (updated: CheckInConfig) => {
     setCheckin(updated);
@@ -305,27 +271,6 @@ export default function EventSettings() {
     const segs = [...spin.segments];
     segs[i] = { ...segs[i], [field]: value };
     saveSpin({ ...spin, segments: segs });
-  };
-
-  const saveMBox = async (updated: MagicBoxConfig) => {
-    setMagicBox(updated);
-    await saveMagicBoxConfig(updated);
-    toast.success('Magic Box settings saved');
-  };
-
-  const addTier = () => {
-    const tier: MagicBoxTier = { name: 'New Tier', amount: 1, color: '#3b82f6', icon: '🎁' };
-    saveMBox({ ...magicBox, tiers: [...magicBox.tiers, tier] });
-  };
-
-  const removeTier = (i: number) => {
-    saveMBox({ ...magicBox, tiers: magicBox.tiers.filter((_, idx) => idx !== i) });
-  };
-
-  const updateTier = (i: number, field: keyof MagicBoxTier, value: string | number) => {
-    const tiers = [...magicBox.tiers];
-    tiers[i] = { ...tiers[i], [field]: value };
-    saveMBox({ ...magicBox, tiers });
   };
 
   const filtered = filteredUsers();
@@ -427,47 +372,17 @@ export default function EventSettings() {
 
       <Separator />
 
-      {/* Magic Box */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h4 className="font-semibold text-sm">🎁 Magic Box</h4>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => openAssignDialog('magic_box')}>
-              <Users className="h-3 w-3" /> Assign
-            </Button>
-            <Switch checked={magicBox.enabled} onCheckedChange={v => saveMBox({ ...magicBox, enabled: v })} />
-          </div>
-        </div>
-        {magicBox.enabled && (
-          <div className="space-y-2">
-            <p className="text-xs text-muted-foreground">Configure mystery box tiers</p>
-            {magicBox.tiers.map((tier, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <Input value={tier.icon} onChange={e => updateTier(i, 'icon', e.target.value)} className="h-7 text-xs w-12 text-center" />
-                <Input value={tier.name} onChange={e => updateTier(i, 'name', e.target.value)} placeholder="Name" className="h-7 text-xs flex-1" />
-                <Input type="number" min={0} step={0.01} value={tier.amount} onChange={e => updateTier(i, 'amount', parseFloat(e.target.value) || 0)} placeholder="$" className="h-7 text-xs w-20" />
-                <button onClick={() => removeTier(i)} className="text-destructive hover:bg-destructive/10 rounded p-1"><Trash2 className="h-3.5 w-3.5" /></button>
-              </div>
-            ))}
-            <Button variant="outline" size="sm" onClick={addTier} className="w-full text-xs">
-              <Plus className="h-3 w-3 mr-1" /> Add Tier
-            </Button>
-          </div>
-        )}
-        <AssignedUsersList assigned={magicBoxAssigned} eventType="magic_box" />
-      </div>
-
       {/* User Assignment Dialog */}
       <Dialog open={assignDialog.open} onOpenChange={v => {
         setAssignDialog({ ...assignDialog, open: v });
         if (!v) setSelectedSpinUserId(null);
       }}>
-        <DialogContent className={`rounded-xl ${assignDialog.eventType === 'spin' ? 'max-w-[480px]' : 'max-w-[380px]'}`}>
+        <DialogContent className={`rounded-xl ${assignDialog.eventType === 'spin' ? 'max-w-[640px]' : 'max-w-[380px]'}`}>
           <DialogHeader>
             <DialogTitle className="text-sm">
               {assignDialog.eventType === 'spin' && selectedSpinUserId
-                ? 'Assign Spin & Win'
-                : `Assign ${assignDialog.eventType === 'checkin' ? 'Check-in' : assignDialog.eventType === 'spin' ? 'Spin & Win' : 'Magic Box'} to Users`}
+                ? `Configure Spin & Win — ${users.find(user => user.user_id === selectedSpinUserId)?.name || 'User'} (@${users.find(user => user.user_id === selectedSpinUserId)?.username || ''})`
+                : `Assign users to ${assignDialog.eventType === 'checkin' ? 'Check-in' : 'Spin & Win'}`}
             </DialogTitle>
           </DialogHeader>
 
@@ -481,17 +396,13 @@ export default function EventSettings() {
                   onClick={() => setSelectedSpinUserId(null)}
                   className="text-xs font-medium text-primary hover:underline"
                 >
-                  &lt;- Back
+                  ← Back
                 </button>
-                <div>
-                  <p className="font-semibold text-sm">{users.find(user => user.user_id === selectedSpinUserId)?.name}</p>
-                  <p className="text-xs text-muted-foreground">@{users.find(user => user.user_id === selectedSpinUserId)?.username}</p>
-                </div>
 
                 <section className="space-y-2 rounded-lg border p-3">
                   <Label className="text-xs font-semibold">1. Task Submission Trigger Position</Label>
                   <p className="text-[11px] text-muted-foreground">
-                    Automatically open Spin & Win when this user reaches the task submission number. Leave blank for Rewards page only.
+                    Automatically open Spin & Win at this task submission. Leave empty for Rewards page only.
                   </p>
                   <Input
                     type="number"
@@ -499,76 +410,52 @@ export default function EventSettings() {
                     step={1}
                     value={submissionPosition}
                     onChange={event => setSubmissionPosition(event.target.value)}
-                    className="h-8 text-xs w-32"
+                    className="h-9 text-sm"
                     placeholder="Submission Position (optional)"
                   />
                 </section>
 
                 <section className="space-y-3 rounded-lg border p-3">
-                  <Label className="text-xs font-semibold">2. Forced Spin Outcome &amp; Target Wheel Position</Label>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    {([
-                      ['random', 'Random (Natural Odds)'],
-                      ['force_win', 'Force Win (Target Position)'],
-                      ['force_lose', 'Force Lose'],
-                    ] as const).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => changeForcedMode(mode)}
-                        className={`min-h-9 rounded-md border px-2 py-1 text-[11px] font-medium ${
-                          forcedMode === mode ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                  <div>
+                    <Label className="text-xs font-semibold">2. Target Spin Position &amp; Reward</Label>
+                    <p className="mt-1 text-[11px] text-muted-foreground">Select the wheel position and set this user's exact payout.</p>
                   </div>
-
-                  {forcedMode !== 'random' && (
-                    <>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs">Target Wheel Position</Label>
-                        <select
-                          value={targetPosition ?? ''}
-                          onChange={event => selectTargetPosition(Number(event.target.value))}
-                          className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
-                        >
-                          <option value="" disabled>Select a position</option>
-                          {spin.segments.map((segment, index) => {
-                            const isWin = segment.amount > 0;
-                            const matchesMode = forcedMode === 'force_win' ? isWin : !isWin;
-                            if (!matchesMode) return null;
-                            return (
-                              <option key={index} value={index + 1}>
-                                Position #{index + 1} — {isWin ? `Win ($${segment.amount.toFixed(2)})` : 'Lose'}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </div>
-                      {forcedMode === 'force_win' && (
-                        <div className="space-y-1.5">
-                          <Label className="text-xs">Custom Win Amount ($)</Label>
-                          <Input
-                            type="number"
-                            min={0.01}
-                            step={0.01}
-                            value={customWinAmount}
-                            onChange={event => setCustomWinAmount(event.target.value)}
-                            className="h-8 text-xs w-36"
-                          />
-                        </div>
-                      )}
-                    </>
-                  )}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Target Wheel Position</Label>
+                      <select
+                        value={targetPosition ?? ''}
+                        onChange={event => selectTargetPosition(Number(event.target.value))}
+                        className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                      >
+                        <option value="" disabled>Select a position</option>
+                        {spin.segments.map((segment, index) => (
+                          <option key={index} value={index + 1}>
+                            Position #{index + 1} — {segment.amount > 0 ? `${segment.label} ($${segment.amount.toFixed(2)})` : 'Lose ($0.00)'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Custom Reward Amount ($)</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={0.01}
+                        value={customRewardAmount}
+                        onChange={event => setCustomRewardAmount(event.target.value)}
+                        className="h-9 text-sm"
+                      />
+                      <p className="text-[10px] text-muted-foreground">Set amount to 0 for “Lose”.</p>
+                    </div>
+                  </div>
                 </section>
 
                 <div className="flex justify-end gap-2 border-t pt-3">
-                  <Button variant="outline" size="sm" onClick={() => setAssignDialog({ open: false, eventType: '' })}>
+                  <Button variant="outline" onClick={() => setAssignDialog({ open: false, eventType: '' })}>
                     Cancel
                   </Button>
-                  <Button size="sm" onClick={saveSpinAssignment} disabled={saving}>
+                  <Button onClick={saveSpinAssignment} disabled={saving}>
                     {saving ? <><Loader2 className="h-3 w-3 animate-spin mr-1" /> Saving...</> : 'Assign Spin & Win'}
                   </Button>
                 </div>
@@ -589,8 +476,8 @@ export default function EventSettings() {
                     {filtered.map(user => (
                       <div key={user.user_id} className="flex items-center gap-3 rounded-md p-2 hover:bg-muted/50">
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium truncate">{user.name}</p>
-                          <p className="text-[10px] text-muted-foreground">@{user.username} · {user.membership}</p>
+                          <p className="text-xs font-medium truncate">{user.name || 'Unnamed user'}</p>
+                          <p className="text-[10px] text-muted-foreground">@{user.username || '—'}{user.membership ? ` · ${user.membership}` : ''}</p>
                         </div>
                         {assignedUserIds.includes(user.user_id) ? (
                           <Button type="button" size="sm" variant="secondary" disabled className="h-7 text-xs">Assigned</Button>
@@ -655,8 +542,8 @@ export default function EventSettings() {
                         onCheckedChange={() => toggleUser(user.user_id)}
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium truncate">{user.name}</p>
-                        <p className="text-[10px] text-muted-foreground">@{user.username} · {user.membership}</p>
+                        <p className="text-xs font-medium truncate">{user.name || 'Unnamed user'}</p>
+                        <p className="text-[10px] text-muted-foreground">@{user.username || '—'}{user.membership ? ` · ${user.membership}` : ''}</p>
                       </div>
                     </label>
                   ))}

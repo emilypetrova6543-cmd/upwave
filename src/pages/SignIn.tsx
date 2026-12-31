@@ -59,14 +59,14 @@ export default function SignIn() {
           </div>
         </div>
         <nav className="h-[54px] bg-white/95 text-[15px] font-semibold text-[#4d5a69] shadow-sm">
-          <div className="mx-auto flex h-full w-full max-w-[1400px] items-center justify-between px-5 lg:px-12">
+          <div className="mx-auto flex h-full w-full max-w-[1400px] items-center justify-between px-3 sm:px-5 lg:px-12">
             <button onClick={() => navigate('/')} className="flex items-center gap-2 text-sm font-bold text-[#4d5a69]">
               <ArrowLeft className="h-4 w-4" />
               Back
             </button>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 sm:gap-4">
               <LanguageSelector />
-              <button onClick={() => navigate('/signup')} className="hidden h-full bg-[#324dca] px-7 text-sm font-bold uppercase tracking-[0.08em] text-white sm:block">
+              <button onClick={() => navigate('/signup')} className="flex h-[54px] shrink-0 items-center justify-center whitespace-nowrap bg-[#324dca] px-2.5 text-center text-xs font-bold uppercase tracking-[0.08em] text-white sm:px-7 sm:text-sm">
                 Request Demo
               </button>
             </div>

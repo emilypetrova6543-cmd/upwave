@@ -20,6 +20,7 @@ import { getTaskResetBlocked, getTaskResetGateKey, primeTaskResetBlocked, setTas
 import { getAvailableTaskGroups, getTaskGroupProducts, parseTaskGroup, pickRandomTaskGroup, type TaskWarehouseDays } from '@/lib/taskGroups';
 import { generateWarehouseForLevelWithEdits } from '@/pages/admin/ProductWarehouse';
 import { getUnclaimedAssignedEvents } from '@/lib/eventSettingsStore';
+import { notifyTaskSubmittedForEvents } from '@/lib/eventRewardEvents';
 
 // Required balance per membership level for auto-reset
 const MEMBERSHIP_REQUIRED_BALANCE: Record<MembershipLevel, number> = {
@@ -777,9 +778,7 @@ export default function TaskSubmission() {
         });
         setStorageVersion(v => v + 1);
 
-        const eventLabel =
-          gating.type === 'checkin' ? 'check-in bonus' :
-          gating.type === 'spin' ? 'spin reward' : 'magic box reward';
+        const eventLabel = gating.type === 'checkin' ? 'check-in bonus' : 'Spin & Win reward';
         toast.error(
           `You have a ${eventLabel} waiting at product #${triggerPosition}. Please claim it before continuing.`,
           { duration: 6000 }
@@ -952,11 +951,7 @@ export default function TaskSubmission() {
     await loadUserSubmissions(user.id);
     // Refresh DB-backed count immediately after submission
     await loadSubmissionCount(user.id);
-    // Notify the global EventRewardPopup so it re-checks position-gated events.
-    try {
-      const { notifyTaskSubmittedForEvents } = await import('@/components/EventRewardPopup');
-      notifyTaskSubmittedForEvents();
-    } catch { /* non-fatal */ }
+    notifyTaskSubmittedForEvents();
 
     // Return held amount + profit to balance via cloud
     try {
